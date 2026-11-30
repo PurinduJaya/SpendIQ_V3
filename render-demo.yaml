@@ -1,0 +1,37 @@
+# DEMONSTRATION setup for Render: ONE organisation with clearly-labelled demonstration data. For the live multi-customer platform use render.yaml.
+services:
+  - type: web
+    name: spendiq
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: AUTH_MODE
+        value: local
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: spendiq-db
+          property: connectionString
+      - key: DATA_URL
+        fromDatabase:
+          name: spendiq-db
+          property: connectionString
+      - key: ADMIN_EMAIL        # Render will ask you for this when you create it
+        sync: false
+      - key: ADMIN_PASSWORD     # ...and this (choose 10+ characters)
+        sync: false
+      - key: SIGNUP_ENABLED     # false = a single-organisation deployment; true = customers can create their own organisations at /signup
+        value: "false"
+      - key: PLATFORM_ADMIN_EMAIL
+        sync: false
+      - key: PLATFORM_ADMIN_PASSWORD
+        sync: false
+      - key: SEED_DEMO          # loads clearly-labelled demonstration data; delete this line for a clean system
+        value: "true"
+      - key: DEMO_PASSWORD      # one shared password for the four demo accounts
+        sync: false
+databases:
+  - name: spendiq-db
+    plan: basic-256mb

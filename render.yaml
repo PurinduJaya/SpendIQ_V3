@@ -1,0 +1,36 @@
+# LIVE PLATFORM on Render (render.com): you own the platform and create every customer. A web service plus a PostgreSQL database.
+# Each customer organisation gets its own schema in the database; there is no default organisation and no demonstration data.
+services:
+  - type: web
+    name: spendiq
+    runtime: docker
+    plan: starter
+    region: frankfurt                 # CHOOSE ONCE, it cannot be changed later: oregon | ohio | virginia | frankfurt | singapore. Keep the database in the same region.
+    healthCheckPath: /api/health
+    envVars:
+      - key: DEPLOYMENT_MODE
+        value: platform
+      - key: AUTH_MODE
+        value: local
+      - key: SECRET_KEY               # generated for you; never share it. Changing it signs everyone out.
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: spendiq-db
+          property: connectionString
+      - key: DATA_URL
+        fromDatabase:
+          name: spendiq-db
+          property: connectionString
+      - key: PUBLIC_URL               # your web address, e.g. https://app.yourdomain.com (used in the set-up links customers receive)
+        sync: false
+      - key: PLATFORM_ADMIN_EMAIL     # YOU: the only platform owner
+        sync: false
+      - key: PLATFORM_ADMIN_PASSWORD  # 12+ characters; after your first sign-in you may delete this variable (the password is kept, hashed, in the database)
+        sync: false
+      - key: SIGNUP_ENABLED           # true = visitors can ASK for an account at /signup; only you can create one
+        value: "true"
+databases:
+  - name: spendiq-db
+    region: frankfurt                 # must match the web service
+    plan: basic-256mb                 # for real customers choose a larger plan with backups, see the hosting guide

@@ -1,0 +1,19 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SpendIQ · Request an account</title>
+<style>body{font:15px system-ui;margin:0;background:#f6f7f9;color:#1f2937;display:flex;justify-content:center;padding:24px}.c{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:24px;max-width:460px;width:100%}
+h1{margin:0 0 4px}input,select,textarea{width:100%;box-sizing:border-box;padding:9px;margin:6px 0 12px;border:1px solid #d1d5db;border-radius:6px;font:inherit}button{background:#e11d2e;color:#fff;border:0;border-radius:6px;padding:10px 16px;font:inherit;cursor:pointer;width:100%}button:disabled{opacity:.5}
+.n{color:#6b7280;font-size:13px}.e{color:#b91c1c}.k{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px;margin:12px 0;font-size:13px}.ok{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px;margin-top:12px}</style></head><body><div class="c">
+<h1>SpendIQ</h1><p class="n">Procurement spend intelligence. Request an account.</p>
+<div class="k"><b>Your data is yours alone.</b> Each organisation, and each individual, gets a completely separate data store. SpendIQ never uses one customer's data to analyse or benchmark another's.</div>
+<div id="form">
+<label>I am asking as</label><select id="kind" onchange="sw()"><option value="company">A company or organisation</option><option value="individual">An individual</option></select>
+<label id="ol">Organisation name</label><input id="org" maxlength="80" placeholder="e.g. Acme Trading Ltd"><label>Your name</label><input id="nm" maxlength="100"><label>Work e-mail</label><input id="em" type="email" maxlength="150">
+<label>Anything we should know? <span class="n">(optional: number of entities, ERP system used)</span></label><textarea id="ms" rows="3" maxlength="1000"></textarea>
+<button id="go" onclick="go()">Request account</button><p id="msg" class="e"></p></div>
+<div id="done" class="ok" style="display:none"><b>Thank you, your request has been received.</b><p class="n">We will review it and set up your organisation. You will then receive a one-time link to choose your password.</p></div>
+<p class="n">Already have an account? <a href="/app">Sign in</a></p></div>
+<script>
+const $=i=>document.getElementById(i);
+fetch("/api/health").then(r=>r.json()).then(h=>{if(!h.signup_enabled){$("msg").textContent="Account requests are closed on this site. Ask the administrator for an account, or use Sign in.";$("go").disabled=true}}).catch(()=>{});
+function sw(){$("ol").textContent=$("kind").value==="company"?"Organisation name":"Your account name (e.g. your name or business)"}
+async function go(){$("msg").textContent="";try{const r=await fetch("/api/signup",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({organisation:$("org").value,kind:$("kind").value,name:$("nm").value,email:$("em").value,message:$("ms").value})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(typeof d.detail==="string"?d.detail:"Please check the form");$("form").style.display="none";$("done").style.display="block"}catch(e){$("msg").textContent=e.message}}
+</script></body></html>
