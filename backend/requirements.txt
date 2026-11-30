@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+sqlalchemy>=2
+pydantic>=2
+pytest
+httpx
+python-multipart
+openpyxl
+psycopg[binary]
