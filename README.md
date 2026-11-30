@@ -12,8 +12,8 @@ Set `SECRET_KEY` so sessions survive a restart. Enterprise SSO (Microsoft Entra 
 Database: `DATA_URL` / `DATABASE_URL` (default local SQLite files; PostgreSQL URLs for deployment).
 
 ## Organisation and integrations
-Ooredoo > operating entities (Ooredoo Group, Qatar, Tunisia, Palestine, Algeria, Maldives, Kuwait, Oman, AsiaCell, Syntys, OFN, Ooredoo FinTech), maintained in `/console` > Organisation. No regional grouping. ERP systems push data through the integration API with adapters for SAP S/4HANA, Oracle E-Business Suite, Oracle Fusion Cloud and the SpendIQ standard format: see `docs/INTEGRATION-GUIDE-for-IT.md`.
-The Ooredoo taxonomy is loaded once and locked. Classifications are stable across refreshes (reported against a 95% target).
+Every organisation has its own **code and name** at the top and its **operating entities** below it. On a hosted platform the platform owner sets all of this (see below) and customers cannot change it. In the single-organisation demonstration the organisation is Ooredoo with its 12 operating entities (Ooredoo Group, Qatar, Tunisia, Palestine, Algeria, Maldives, Kuwait, Oman, AsiaCell, Syntys, OFN, Ooredoo FinTech), maintained in `/console` > Organisation. No regional grouping. ERP systems push data through the integration API with adapters for SAP S/4HANA, Oracle E-Business Suite, Oracle Fusion Cloud and the SpendIQ standard format: see `docs/INTEGRATION-GUIDE-for-IT.md`.
+The category taxonomy is loaded once and locked. Classifications are stable across refreshes (reported against a 95% target).
 
 ## Master data per OpCo
 Supplier, site, material, service, GL, cost centre, contract and buyer master data is stored separately under each OpCo (each ERP instance has its own IDs). Only the taxonomy, manufacturer reference and FX rates are shared. Suppliers are matched across OpCos only on tax registration number or identical normalised name.
@@ -53,7 +53,7 @@ Text in French or Arabic is read correctly (accents, Arabic letter variants and 
 ## Running SpendIQ as a platform for many customers (you are the owner)
 Set `DEPLOYMENT_MODE=platform`. There is then no default organisation and no demonstration data, and **only the platform owner creates customers**:
 - Visitors ask for an account at `/signup`. Nothing is created until the owner approves the request at `/owner`.
-- The owner sets each customer's plan and **organisation structure** (entities). Customers cannot add or change entities.
+- The owner creates each customer with its **own organisation code and name**, its plan and its **operating entities**: when creating the customer in `/owner`, or when approving a request. The code is suggested from the name and can be overtyped. Later the owner can change them under **Structure**: edit the organisation's code and name, rename or deactivate entities, and add entities in bulk (one `CODE, Name` per line). Entity codes cannot be changed once data is loaded, because the data refers to them; rename or deactivate instead. Customers cannot add or change entities, and every new customer starts empty: until data is loaded its screens show "No data has been loaded yet" and never sample figures.
 - The first administrator of a customer gets a **one-time set-up link** (no password is ever sent) and then manages their own users, ERP connections and data loads.
 - Each customer has its own data store (a PostgreSQL schema per organisation when `DATA_URL` is a PostgreSQL URL, otherwise a file per organisation). No table holding customer data is shared, enrichment and benchmarking use only the organisation's own data, and every request is bound to one organisation by a signed token.
 - The owner has no everyday view of business data. The only way in is an audited **read-only support session** (a reason is required; it is recorded in the owner's log and in the customer's own audit log; it lasts one hour).

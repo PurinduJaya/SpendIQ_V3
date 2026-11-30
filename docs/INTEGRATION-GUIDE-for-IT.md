@@ -7,7 +7,7 @@ SpendIQ does not reach into your network. Your on-premises Oracle systems (or th
 
 ## 1. Organisation first
 Entities (operating companies) come first, because every row must carry the entity code (for example `QAT`) in `opco_code`, and data with an unknown code is rejected.
-- On a **hosted platform** (`DEPLOYMENT_MODE=platform`) the platform owner adds and changes entities in `/owner` under **Structure**. Customers cannot.
+- On a **hosted platform** (`DEPLOYMENT_MODE=platform`) the platform owner sets the organisation's code and name and its entities when creating the customer in `/owner`, and changes them later under **Structure** (an entity code cannot be reused for the organisation itself, and cannot be changed once data is loaded; rename or deactivate instead). Customers cannot.
 - In a **single-organisation installation** an administrator does it in `/console` > Organisation.
 Entities are deactivated, never deleted, so history stays intact.
 
@@ -61,7 +61,7 @@ Content-Type: application/json
 - Suggested pattern: a scheduled extract per OpCo (daily or monthly) that calls the API in batches of a few thousand rows.
 
 ## 4. What the platform guarantees about numbers
-- The **Ooredoo taxonomy is loaded once and locked**. Only an Administrator can deliberately replace it.
+- The customer's **category taxonomy is loaded once and locked**. Only an Administrator can deliberately replace it.
 - **Classification is stable.** Once a line is classified it keeps that classification when new data is loaded; it changes only if the line's own details change, or an Administrator runs a full reclassification. Every refresh records how many already-classified lines kept the same classification (target: at least 95%), visible in `/console` > Classification stability.
 - Internal (source) classifications are never overwritten; AI results are shown next to them.
 
