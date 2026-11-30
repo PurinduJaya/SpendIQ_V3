@@ -96,7 +96,7 @@ class Repo:
             if ds == "taxonomy" and ok and not allow_replace and self._x("SELECT 1 FROM current_row WHERE dataset='taxonomy' LIMIT 1").fetchone():
                 self.audit(actor, "taxonomy_change_blocked", ds, {"file": result["filename"]})
                 self.conn.commit()
-                return {"status": "locked", "detail": "The Ooredoo taxonomy is loaded once and is locked. Only an Administrator can replace it, deliberately."}
+                return {"status": "locked", "detail": "The taxonomy is loaded once and is locked. Only an Administrator can replace it, deliberately."}
             ver = self._x("SELECT COALESCE(MAX(version),0)+1 FROM dataset_version WHERE dataset=?", (ds,)).fetchone()[0]
             stats = {"added": 0, "overwritten": 0, "unchanged": 0, "skipped_blank_key": 0}
             new = {}

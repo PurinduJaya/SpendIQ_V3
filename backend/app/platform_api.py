@@ -42,8 +42,14 @@ class EntityPatch(BaseModel):
     active: Optional[bool] = None
 
 
+class Entities(BaseModel):
+    entities: List[Entity]
+
+
 class Approve(BaseModel):
     plan: str = ""
+    organisation: str = ""   # the owner may correct the name when approving
+    code: str = ""           # the organisation's own code; made from the name if left empty
     entities: List[Entity] = []
     note: str = ""
 
@@ -54,6 +60,7 @@ class Decline(BaseModel):
 
 class NewOrg(BaseModel):
     organisation: str
+    code: str = ""
     kind: str = "company"
     name: str
     email: str
@@ -64,6 +71,11 @@ class NewOrg(BaseModel):
 class OrgChange(BaseModel):
     plan: str = ""
     status: str = ""
+
+
+class OrgEdit(BaseModel):
+    code: Optional[str] = None
+    name: Optional[str] = None
 
 
 class Reset(BaseModel):
@@ -102,7 +114,7 @@ def requests(request: Request, status: str = "pending", who=Depends(_owner)):
 
 @router.post("/requests/{rid}/approve", status_code=201)
 def approve(rid: str, body: Approve, request: Request, who=Depends(_owner)):
-    return run(ops.approve_request, request.app.state, who, rid, body.plan, [e.model_dump() for e in body.entities], body.note, str(request.base_url))
+    return run(ops.approve_request, request.app.state, who, rid, body.plan, [e.model_dump() for e in body.entities], body.note, str(request.base_url), body.organisation, body.code)
 
 
 @router.post("/requests/{rid}/decline")
@@ -119,7 +131,13 @@ def orgs(request: Request, who=Depends(_owner)):
 
 @router.post("/orgs", status_code=201)
 def create_org(body: NewOrg, request: Request, who=Depends(_owner)):
-    return run(ops.create_customer, request.app.state, who, body.organisation, body.kind, body.name, body.email, body.plan, [e.model_dump() for e in body.entities], str(request.base_url))
+    return run(ops.create_customer, request.app.state, who, body.organisation, body.kind, body.name, body.email, body.plan, [e.model_dump() for e in body.entities], str(request.base_url), body.code)
+
+
+@router.put("/orgs/{slug}/organisation")
+def edit_organisation(slug: str, body: OrgEdit, request: Request, who=Depends(_owner)):
+    """The organisation's own code and name (its top row in the structure). Editable at any time by the owner only."""
+    return run(ops.edit_organisation, request.app.state, who, slug, body.code, body.name)
 
 
 @router.put("/orgs/{slug}")
@@ -140,6 +158,11 @@ def entities(slug: str, request: Request, who=Depends(_owner)):
 @router.post("/orgs/{slug}/entities", status_code=201)
 def add_entity(slug: str, body: Entity, request: Request, who=Depends(_owner)):
     return run(ops.add_entity, request.app.state, who, slug, body.code, body.name)
+
+
+@router.post("/orgs/{slug}/entities/bulk", status_code=201)
+def add_entities(slug: str, body: Entities, request: Request, who=Depends(_owner)):
+    return run(ops.add_entities, request.app.state, who, slug, [e.model_dump() for e in body.entities])
 
 
 @router.put("/orgs/{slug}/entities/{code}")

@@ -19,7 +19,7 @@ from .models import ErpSource, OrgUnit
 from .tenancy import make_api_key
 
 router = APIRouter(prefix="/api")
-from .structure import ENTITIES, ROOT, change_entity, create_entity, list_entities, seed_org, valid_opcos  # noqa: F401  (still importable from here)
+from .structure import ENTITIES, change_entity, create_entity, list_entities, seed_org, valid_opcos  # noqa: F401  (still importable from here)
 from .web import run
 from .translation_api import after_load
 

@@ -8,11 +8,11 @@ from .entitlements import PLANS
 from .errors import OpError
 from .notify import send_email
 from .security import hash_password, make_token, new_totp_secret, totp_ok, verify_password
+from .structure_rules import check_code, check_entities, suggest_code
 from .tenancy import valid_slug
 
 HITS = {}  # (bucket, key) -> (count, window start): simple limits against guessing and spam
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
-CODE = re.compile(r"[A-Z0-9]{2,10}")
 KINDS = ("company", "individual")
 
 
@@ -91,26 +91,20 @@ def decline_request(st, actor, rid, note=""):
     st.registry.platform_audit_add(actor, "decline_request", None, f"{r['organisation']} <{r['email']}>")
 
 
-def approve_request(st, actor, rid, plan, entities, note, base_url):
+def approve_request(st, actor, rid, plan, entities, note, base_url, organisation="", code=""):
+    """The owner may correct the organisation's name and give it its own code when approving."""
     r = st.registry.request_get(rid)
     if not r or r["status"] != "pending":
         raise OpError(404, "No pending request with that id")
-    out = create_customer(st, actor, r["organisation"], r["kind"], r["name"], r["email"], plan or ("individual" if r["kind"] == "individual" else "trial"), entities, base_url)
+    out = create_customer(st, actor, (organisation or "").strip() or r["organisation"], r["kind"], r["name"], r["email"], plan or ("individual" if r["kind"] == "individual" else "trial"), entities, base_url, code)
     st.registry.request_decide(rid, "approved", actor, note)
     return out
 
 
 # ---------------------------------------------------------------- customers
-def _entities(entities, plan):
-    seen, out = set(), []
-    for e in entities or []:
-        code, name = str(e.get("code", "")).strip().upper(), str(e.get("name", "")).strip()
-        if not CODE.fullmatch(code) or not name:
-            raise OpError(422, f"Entity '{code or name}': the code must be 2-10 letters or digits, and it needs a name")
-        if code in seen:
-            raise OpError(422, f"Entity code {code} is used twice")
-        seen.add(code)
-        out.append((code, name))
+def _entities(entities, plan, org_code=None):
+    """The starting entities, checked as a whole (codes valid, not repeated, not the organisation's own code, within the plan)."""
+    out = check_entities(entities, taken=[org_code] if org_code else [])
     cap = PLANS[plan]["limits"]["entities"]
     if cap is not None and len(out) > cap:
         raise OpError(422, f"The {PLANS[plan]['label']} plan allows {cap} entities")
@@ -125,28 +119,31 @@ def _setup_link(st, actor, slug, email, base_url, action, detail):
     return {"org": slug, "setup_url": url, "expires": exp, "emailed": sent}
 
 
-def create_customer(st, actor, organisation, kind, name, email, plan, entities, base_url):
-    """New organisation with its own empty data store and its first Administrator. The administrator has no password yet: they choose one through a one-time link."""
+def create_customer(st, actor, organisation, kind, name, email, plan, entities, base_url, code=""):
+    """New organisation with its own empty data store, its own code and name, the entities the owner lists, and its first Administrator.
+    The administrator has no password yet: they choose one through a one-time link. If no code is given, one is made from the name."""
     if plan not in PLANS:
         raise OpError(422, "Unknown plan")
     email = email.strip().lower()
     if kind not in KINDS or not EMAIL.fullmatch(email) or not 2 <= len(organisation.strip()) <= 80:
         raise OpError(422, "Check the organisation name, type and e-mail")
-    ents = _entities(entities, plan)
+    top = check_code(code, "The organisation code") if (code or "").strip() else None
+    ents = _entities(entities, plan, top)
+    top = top or suggest_code(organisation, taken=[c for c, _ in ents])
     if st.registry.org_for(email):
         raise OpError(409, "That e-mail already belongs to an organisation")
     try:
-        slug = st.tenants.provision(organisation.strip(), kind, email, name.strip() or email, None, plan, entities=ents if (ents or kind != "individual") else None)
+        slug = st.tenants.provision(organisation.strip(), kind, email, name.strip() or email, None, plan, entities=ents if (ents or kind != "individual") else None, code=top)
     except ValueError as e:
         raise OpError(409, str(e))
-    return _setup_link(st, actor, slug, email, base_url, "create_org", f"{organisation.strip()}; plan {plan}; administrator {email}")
+    return _setup_link(st, actor, slug, email, base_url, "create_org", f"{organisation.strip()} [{top}]; plan {plan}; {len(ents)} entities; administrator {email}")
 
 
 def list_customers(st):
     out = []
     for o in st.registry.list_orgs():
         c = st.tenants.counts(o["slug"]) if o["status"] == "active" else None
-        out.append({**o, "users": c["users"] if c else None, "entities": c["entities"] if c else None})
+        out.append({**o, "code": c["code"] if c else None, "users": c["users"] if c else None, "entities": c["entities"] if c else None})
     return out
 
 
@@ -201,6 +198,28 @@ def add_entity(st, actor, slug, code, name):
     c = st.tenants.add_entity(slug, "platform:" + actor, code, name)
     st.registry.platform_audit_add(actor, "add_entity", slug, f"{c} {name.strip()}")
     return {"code": c}
+
+
+def add_entities(st, actor, slug, entities):
+    """Several entities at once (for example a pasted list). All are added or none."""
+    _active(st, slug)
+    codes = st.tenants.add_entities(slug, "platform:" + actor, entities)
+    st.registry.platform_audit_add(actor, "add_entities", slug, ", ".join(codes))
+    return {"codes": codes}
+
+
+def edit_organisation(st, actor, slug, code=None, name=None):
+    """Changes the organisation's own code and/or name, at any time. (Entity codes never change; entities are renamed or deactivated.)"""
+    _active(st, slug)
+    if name is None and not (code or "").strip():
+        raise OpError(422, "Give a new code or a new name")
+    if name is not None and not 2 <= len(name.strip()) <= 80:
+        raise OpError(422, "The organisation name must be 2-80 characters")
+    out = st.tenants.edit_organisation(slug, "platform:" + actor, check_code(code, "The organisation code") if (code or "").strip() else None, name)
+    if name is not None:
+        st.registry.set_name(slug, name)
+    st.registry.platform_audit_add(actor, "edit_organisation", slug, f"code={out['code']} name={out['name']}")
+    return out
 
 
 def edit_entity(st, actor, slug, code, name=None, active=None):

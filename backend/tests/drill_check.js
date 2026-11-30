@@ -2,7 +2,7 @@
 const fs = require("fs"), vm = require("vm");
 const html = fs.readFileSync(process.argv[2], "utf8"), P = process.argv[3] ? JSON.parse(fs.readFileSync(process.argv[3])) : null;
 const els = {}, mk = () => ({ style: {}, innerHTML: "", textContent: "" });
-global.document = { getElementById: id => (els[id] ??= mk()), createElement: mk }; global.window = global;
+global.document = { getElementById: id => (els[id] ??= mk()), createElement: mk, body: { classList: { remove() {}, add() {} } } }; global.window = global;
 if (P) global.fetch = async u => ({ ok: true, json: async () => (String(u).includes("opportunities") ? P.opp : String(u).includes("/risk") ? P.risk : String(u).includes("/api/review/items") ? P.rv_items : String(u).includes("/api/notifications") ? P.notifs : P) });
 vm.runInThisContext(html.match(/<script>([\s\S]*)<\/script>/)[1]);
 const ev = c => vm.runInThisContext(c), bad = [];

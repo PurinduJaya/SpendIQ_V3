@@ -3,7 +3,7 @@ const fs = require("fs"), vm = require("vm");
 const P = JSON.parse(fs.readFileSync(process.argv[2]));
 const html = fs.readFileSync(__dirname + "/../../frontend/app.html", "utf8");
 const els = {}, mk = () => ({ style: {}, innerHTML: "", textContent: "" });
-global.document = { getElementById: id => (els[id] ??= mk()), createElement: mk };
+global.document = { getElementById: id => (els[id] ??= mk()), createElement: mk, body: { classList: { remove() {}, add() {} } } };
 global.window = global;
 global.fetch = async (u) => ({ ok: true, json: async () => (String(u).includes('opportunities') ? P.opp : String(u).includes('/risk') ? P.risk : String(u).includes('/api/review/items') ? P.rv_items : String(u).includes('/api/notifications') ? P.notifs : P) });
 vm.runInThisContext(html.match(/<script>([\s\S]*)<\/script>/)[1], { filename: "app.html" });

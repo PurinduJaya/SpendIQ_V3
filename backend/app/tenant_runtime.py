@@ -7,7 +7,7 @@ from sqlalchemy.orm import sessionmaker
 from .audit import audit
 from .db import Base, make_engine
 from .models import AppUser, OrgUnit
-from .structure import ENTITIES, change_entity, create_entity, list_entities, seed_org
+from .structure import ENTITIES, change_entity, change_organisation, create_entities, create_entity, list_entities, root_row, seed_org
 from .security import hash_password
 
 
@@ -51,14 +51,14 @@ class TenantManager:
         orgs = self.registry.list_orgs()
         return orgs[0]["slug"] if orgs else None
 
-    def provision(self, name, kind, email, display_name, password_hash, plan="trial", entities=None):
-        """New organisation: its own store, its own structure (no entities are pre-filled for customers), and its first Administrator."""
+    def provision(self, name, kind, email, display_name, password_hash, plan="trial", entities=None, code=None):
+        """New organisation: its own store, its own structure (its own code and name, and the entities the owner lists; none are pre-filled), and its first Administrator."""
         slug = self.registry.create_org(name, kind, plan)
         try:
             self.registry.add_account(email, slug)
             t = self.get(slug)
             with t.session_factory() as db:
-                seed_org(db, name, entities if entities is not None else ([("MAIN", "Personal")] if kind == "individual" else []))
+                seed_org(db, name, entities if entities is not None else ([("MAIN", "Personal")] if kind == "individual" else []), code=code)
                 db.add(AppUser(email=email.strip().lower(), display_name=display_name, role="Administrator", password_hash=password_hash, is_category_manager=True))
                 db.commit()
         except Exception:
@@ -88,7 +88,8 @@ class TenantManager:
         if not t:
             return None
         with t.session_factory() as db:
-            return {"users": db.scalar(select(func.count(AppUser.id))), "entities": db.scalar(select(func.count(OrgUnit.id)).where(OrgUnit.level == "opco"))}
+            top = root_row(db)
+            return {"users": db.scalar(select(func.count(AppUser.id))), "entities": db.scalar(select(func.count(OrgUnit.id)).where(OrgUnit.level == "opco")), "code": top.code if top else None}
 
     def entities(self, slug):
         with self.get(slug).session_factory() as db:
@@ -99,9 +100,18 @@ class TenantManager:
         with t.session_factory() as db:
             return create_entity(db, actor, code, name, t.org["plan"])
 
+    def add_entities(self, slug, actor, items):
+        t = self.get(slug)
+        with t.session_factory() as db:
+            return create_entities(db, actor, items, t.org["plan"])
+
     def edit_entity(self, slug, actor, code, name=None, active=None):
         with self.get(slug).session_factory() as db:
             return change_entity(db, actor, code, name, active)
+
+    def edit_organisation(self, slug, actor, code=None, name=None):
+        with self.get(slug).session_factory() as db:
+            return change_organisation(db, actor, code, name)
 
     def has_administrator(self, slug, email):
         with self.get(slug).session_factory() as db:

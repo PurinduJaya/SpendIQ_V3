@@ -8,6 +8,7 @@ from app.context import resolve
 from app.entitlements import PLANS, within
 from app.errors import OpError
 from app.security import hash_password, make_token, read_claims, totp, totp_ok, new_totp_secret
+from app.structure_rules import check_code, check_entities, suggest_code
 from app.tenancy import Registry
 
 
@@ -25,29 +26,59 @@ class FakeTenants:
     def forget(self, slug):
         pass
 
-    def provision(self, name, kind, email, display, pw_hash, plan, entities=None):
+    def provision(self, name, kind, email, display, pw_hash, plan, entities=None, code=None):
         slug = self.r.create_org(name, kind, plan)
         self.r.add_account(email, slug)
         ents = entities if entities is not None else ([("MAIN", "Personal")] if kind == "individual" else [])
-        self.db[slug] = {"users": {email.lower(): {"role": "Administrator", "pw": pw_hash}, "viewer@x.com": {"role": "OpCoDataSteward", "pw": "h"}}, "entities": {c: {"name": n, "active": True} for c, n in ents}, "audit": []}
+        top = check_code(code) if code else suggest_code(name, taken=[c for c, _ in ents])
+        self.db[slug] = {"users": {email.lower(): {"role": "Administrator", "pw": pw_hash}, "viewer@x.com": {"role": "OpCoDataSteward", "pw": "h"}}, "entities": {c: {"name": n, "active": True} for c, n in ents},
+                         "audit": [], "org": {"code": top, "name": name.strip()}}
         return slug
 
     def counts(self, slug):
         d = self.db[slug]
-        return {"users": len(d["users"]), "entities": len(d["entities"])}
+        return {"users": len(d["users"]), "entities": len(d["entities"]), "code": d["org"]["code"]}
 
-    def entities(self, slug):
-        return [{"code": c, **e} for c, e in self.db[slug]["entities"].items()]
+    def entities(self, slug):  # like the real list: the organisation's own row first, then its entities
+        d = self.db[slug]
+        return [{"code": d["org"]["code"], "name": d["org"]["name"], "level": "group", "parent": None, "active": True}] + \
+               [{"code": c, "level": "opco", "parent": d["org"]["code"], **e} for c, e in d["entities"].items()]
 
     def add_entity(self, slug, actor, code, name):
         e, plan = self.db[slug]["entities"], self.r.get_org(slug)["plan"]
         if not within(plan, "entities", len(e)):
             raise OpError(402, "limit")
-        if code.upper() in e:
+        if code.upper() in e or code.upper() == self.db[slug]["org"]["code"]:
             raise OpError(409, "Code exists")
         e[code.upper()] = {"name": name, "active": True}
         self.db[slug]["audit"].append((actor, "add_entity"))
         return code.upper()
+
+    def add_entities(self, slug, actor, items):
+        d = self.db[slug]
+        ents = check_entities(items, taken=list(d["entities"]) + [d["org"]["code"]])
+        if not ents:
+            raise OpError(422, "Give at least one entity (code and name)")
+        if not within(self.r.get_org(slug)["plan"], "entities", len(d["entities"]) + len(ents) - 1):
+            raise OpError(402, "limit")
+        for c, n in ents:
+            d["entities"][c] = {"name": n, "active": True}
+            d["audit"].append((actor, "add_entity"))
+        return [c for c, _ in ents]
+
+    def edit_organisation(self, slug, actor, code=None, name=None):
+        d = self.db[slug]
+        o = d["org"]
+        if name is not None:
+            if not name.strip():
+                raise OpError(422, "Give the organisation a name")
+            o["name"] = name.strip()
+        if code and code != o["code"]:
+            if code in d["entities"]:
+                raise OpError(409, "Code is used by an entity")
+            o["code"] = code
+        d["audit"].append((actor, "edit_organisation"))
+        return dict(o)
 
     def edit_entity(self, slug, actor, code, name=None, active=None):
         e = self.db[slug]["entities"][code.upper()]
@@ -203,7 +234,7 @@ class TestStructureIsTheOwners(unittest.TestCase):
     def test_owner_sets_up_entities_and_plan_limits_apply(self):
         st = make_state()
         slug = ops.create_customer(st, "owner@me.com", "Acme", "company", "A", "a@acme.com", "trial", [{"code": "qat", "name": "Qatar"}, {"code": "kwt", "name": "Kuwait"}], "https://x")["org"]
-        self.assertEqual(sorted(e["code"] for e in ops.customer_entities(st, slug)), ["KWT", "QAT"])
+        self.assertEqual(sorted(e["code"] for e in ops.customer_entities(st, slug) if e["level"] == "opco"), ["KWT", "QAT"])
         ops.add_entity(st, "owner@me.com", slug, "omn", "Oman")
         self.assertTrue(fails(402, ops.add_entity, st, "owner@me.com", slug, "tun", "Tunisia"))  # trial allows 3
         ops.change_customer(st, "owner@me.com", slug, plan="enterprise")
@@ -222,7 +253,87 @@ class TestStructureIsTheOwners(unittest.TestCase):
     def test_individual_gets_one_entity_and_the_individual_plan(self):
         st = make_state()
         slug = ops.create_customer(st, "owner@me.com", "Solo", "individual", "S", "s@solo.com", "individual", [], "https://x")["org"]
-        self.assertEqual([e["code"] for e in ops.customer_entities(st, slug)], ["MAIN"])
+        self.assertEqual([e["code"] for e in ops.customer_entities(st, slug) if e["level"] == "opco"], ["MAIN"])
+
+
+class TestOrganisationCodeAndStructureAtSetUp(unittest.TestCase):
+    """Every customer has its own organisation code and name, set by the owner when the customer is created and editable later. Nothing is called 'Ooredoo' unless the customer is."""
+
+    def make(self, st, org="Acme Telecom Ltd", code="", ents=None, plan="enterprise", email="a@acme.com"):
+        return ops.create_customer(st, "owner@me.com", org, "company", "A", email, plan, ents or [], "https://x", code)["org"]
+
+    def test_owner_gives_the_organisation_its_own_code_and_name(self):
+        st = make_state()
+        slug = self.make(st, "Acme Telecom Ltd", "acme", [{"code": "uk", "name": "Acme UK"}, {"code": "de", "name": "Acme Germany"}])
+        row = {r["slug"]: r for r in ops.list_customers(st)}[slug]
+        self.assertEqual((row["name"], row["code"], row["entities"]), ("Acme Telecom Ltd", "ACME", 2))
+        self.assertNotIn("OOREDOO", str(st.tenants.db[slug]))
+
+    def test_a_code_is_made_from_the_name_when_none_is_given(self):
+        st = make_state()
+        self.assertEqual(st.tenants.counts(self.make(st, "Acme Telecom Ltd"))["code"], "ATL")
+        self.assertEqual(st.tenants.counts(self.make(st, "Beta", email="b@beta.com"))["code"], "BETA")
+        self.assertEqual(st.tenants.counts(self.make(st, "Gamma Co", ents=[{"code": "GC", "name": "Gamma Core"}], email="g@g.com"))["code"], "GC2")  # never the same as one of its entities
+
+    def test_two_customers_may_use_the_same_code_because_they_are_separate(self):
+        st = make_state()
+        a, b = self.make(st, "Acme", "ABC"), self.make(st, "Another", "ABC", email="b@b.com")
+        self.assertEqual((st.tenants.counts(a)["code"], st.tenants.counts(b)["code"]), ("ABC", "ABC"))
+
+    def test_bad_organisation_codes_are_refused_and_nothing_is_created(self):
+        st = make_state()
+        for bad in ("A", "has space", "WAY-TOO-LONG-CODE", "a%b"):
+            self.assertTrue(fails(422, self.make, st, "Acme", bad))
+        self.assertTrue(fails(409, self.make, st, "Acme", "uk", [{"code": "UK", "name": "Acme UK"}]))  # the organisation's code cannot also be an entity
+        self.assertEqual(st.registry.list_orgs(), [])
+
+    def test_the_owner_can_correct_the_name_and_give_a_code_when_approving_a_request(self):
+        st = make_state()
+        ops.submit_request(st, "acme telecom", "company", "Ann", "ann@acme.com", "", "5.5.5.5")
+        rid = st.registry.request_list("pending")[0]["id"]
+        out = ops.approve_request(st, "owner@me.com", rid, "enterprise", [{"code": "uk", "name": "Acme UK"}], "", "https://x", "Acme Telecom Ltd", "acme")
+        self.assertEqual((st.registry.get_org(out["org"])["name"], st.tenants.counts(out["org"])["code"]), ("Acme Telecom Ltd", "ACME"))
+
+    def test_the_owner_can_edit_the_organisation_later_and_it_is_recorded(self):
+        st = make_state()
+        slug = self.make(st, "Acme", "acm", [{"code": "UK", "name": "Acme UK"}])
+        out = ops.edit_organisation(st, "owner@me.com", slug, code="acme", name="Acme Telecom Ltd")
+        self.assertEqual(out, {"code": "ACME", "name": "Acme Telecom Ltd"})
+        self.assertEqual(st.registry.get_org(slug)["name"], "Acme Telecom Ltd")  # the name shown in the owner's list and at sign-in follows
+        self.assertEqual({r["slug"]: r for r in ops.list_customers(st)}[slug]["code"], "ACME")
+        self.assertIn(("platform:owner@me.com", "edit_organisation"), st.tenants.db[slug]["audit"])
+        self.assertEqual(st.registry.platform_audit_list()[0]["action"], "edit_organisation")
+        ops.edit_organisation(st, "owner@me.com", slug, name="Acme Group")  # name only
+        self.assertEqual(st.tenants.counts(slug)["code"], "ACME")
+
+    def test_editing_the_organisation_is_checked(self):
+        st = make_state()
+        slug = self.make(st, "Acme", "acm", [{"code": "UK", "name": "Acme UK"}])
+        self.assertTrue(fails(422, ops.edit_organisation, st, "owner@me.com", slug))  # nothing to change
+        self.assertTrue(fails(422, ops.edit_organisation, st, "owner@me.com", slug, code="x"))
+        self.assertTrue(fails(422, ops.edit_organisation, st, "owner@me.com", slug, name="A"))
+        self.assertTrue(fails(409, ops.edit_organisation, st, "owner@me.com", slug, code="uk"))  # an entity already has it
+        self.assertTrue(fails(404, ops.edit_organisation, st, "owner@me.com", "nosuchorg", code="ABC"))
+        ops.change_customer(st, "owner@me.com", slug, status="suspended")
+        self.assertTrue(fails(409, ops.edit_organisation, st, "owner@me.com", slug, code="ABC"))
+        self.assertEqual(st.tenants.db[slug]["org"], {"code": "ACM", "name": "Acme"})  # every refusal left it untouched
+
+    def test_entities_can_be_added_in_bulk_all_or_nothing_within_the_plan(self):
+        st = make_state()
+        slug = self.make(st, "Acme", "acm", [{"code": "UK", "name": "Acme UK"}], plan="trial")  # trial allows 3
+        self.assertTrue(fails(402, ops.add_entities, st, "owner@me.com", slug, [{"code": c, "name": c} for c in ("DE", "FR", "ES")]))  # 1 + 3 > 3
+        self.assertTrue(fails(422, ops.add_entities, st, "owner@me.com", slug, [{"code": "DE", "name": "Germany"}, {"code": "x", "name": "Bad"}]))
+        self.assertTrue(fails(409, ops.add_entities, st, "owner@me.com", slug, [{"code": "DE", "name": "Germany"}, {"code": "uk", "name": "Again"}]))
+        self.assertTrue(fails(422, ops.add_entities, st, "owner@me.com", slug, []))
+        self.assertEqual(st.tenants.counts(slug)["entities"], 1)  # none of the failed lists left anything behind
+        self.assertEqual(ops.add_entities(st, "owner@me.com", slug, [{"code": "de", "name": "Germany"}, {"code": "fr", "name": "France"}]), {"codes": ["DE", "FR"]})
+        self.assertEqual(st.registry.platform_audit_list()[0]["action"], "add_entities")
+
+    def test_structure_rules_on_their_own(self):
+        self.assertEqual((suggest_code("Ooredoo"), suggest_code("Acme Telecom Ltd"), suggest_code("  "), suggest_code("X")), ("OOREDOO", "ATL", "ORG", "XORG"))
+        self.assertEqual(suggest_code("Acme Telecom Ltd", taken=["atl", "ATL2"]), "ATL3")
+        self.assertEqual(check_code(" ab1 "), "AB1")
+        self.assertEqual(check_entities([{"code": "qa", "name": " Qatar "}]), [("QA", "Qatar")])
 
 
 class TestCustomersAreSeparate(unittest.TestCase):

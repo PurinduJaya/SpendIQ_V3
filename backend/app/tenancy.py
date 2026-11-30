@@ -90,6 +90,11 @@ class Registry:
             self._x("UPDATE organization SET plan=? WHERE slug=?", (plan, slug))
             self.conn.commit()
 
+    def set_name(self, slug, name):
+        with self.lock:
+            self._x("UPDATE organization SET name=? WHERE slug=?", (name.strip(), slug))
+            self.conn.commit()
+
     def set_status(self, slug, status):
         with self.lock:
             self._x("UPDATE organization SET status=? WHERE slug=?", (status, slug))

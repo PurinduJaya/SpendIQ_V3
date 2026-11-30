@@ -22,6 +22,7 @@ from .engine.scope import mask_groups, mask_price, scope
 from .engine.standardize import FX, standardize
 from .models import ConfigEntry, OpCo, OrgUnit
 from .org_api import valid_opcos
+from .structure import root_row
 
 router = APIRouter(prefix="/api/data")
 LOADERS = ("Administrator", "OpCoDataSteward")  # reviewers can do everything else but cannot load
@@ -220,13 +221,14 @@ def ui_lines(request: Request, user=Depends(current_user), db: Session = Depends
         return {"loaded": False}
     p = payload(a, allowed, _groups(request, a, allowed, db), allowed is None or _shared(db, "share_price"))
     om = {o.code: o.name for o in db.scalars(select(OrgUnit))}
+    top = root_row(db)  # the organisation's own code and name, set by the platform owner
     for o in p["opcos"]:
         o["name"] = om.get(o["code"], o["name"])
     if not plan_allows(request.state.tenant.org["plan"], "price_compliance"):  # data a plan does not include is not sent at all
         p["pb_multi"] = []
         for x in p["po"]:
             x["pb"] = None
-    return {**p, "org": [{"code": c, "name": n} for c, n in om.items()], "class_runs": repo.class_runs(5), "loaded": True, "me": {"name": user.display_name, "role": user.role, "email": user.email, "category_manager": bool(user.is_category_manager) or user.role == "Administrator",
+    return {**p, "org": [{"code": c, "name": n} for c, n in om.items()], "org_root": {"code": top.code, "name": top.name} if top else None, "class_runs": repo.class_runs(5), "loaded": True, "me": {"name": user.display_name, "role": user.role, "email": user.email, "category_manager": bool(user.is_category_manager) or user.role == "Administrator",
                    "org": {"name": request.state.tenant.org["name"], "kind": request.state.tenant.org["kind"], "plan": request.state.tenant.org["plan"]}, "features": features(request.state.tenant.org["plan"])},
             "review": _pending(repo, allowed), "base": a["fx"].base,
             "allowed": None if allowed is None else sorted(allowed), "policy": {"harm": _shared(db, "share_harmonization"), "price": _shared(db, "share_price")},
